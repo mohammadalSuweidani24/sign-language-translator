@@ -196,6 +196,38 @@ def main():
     for word, row in zip(WORDS, matrix):
         print(f"{word:>10}" + "".join(f"{count:>10}" for count in row))
 
+    from sklearn.dummy import DummyClassifier
+    from sklearn.linear_model import LogisticRegression
+    from sklearn.model_selection import cross_val_score
+    from sklearn.pipeline import make_pipeline
+    from sklearn.preprocessing import StandardScaler
 
+    # One summary for the whole video.
+    one_average = X_train.mean(axis=1)
+
+    # Four summaries: frames 1–4, 5–8, 9–12, and 13–16.
+    groups = X_train.reshape(len(X_train), 4, 4, -1)
+    four_averages = groups.mean(axis=2).reshape(len(X_train), -1)
+
+    baseline = DummyClassifier(strategy="most_frequent")
+    baseline_scores = cross_val_score(
+        baseline, one_average, y_train, cv=folds, scoring="accuracy"
+    )
+    print(f"\nMost-common-class baseline: {baseline_scores.mean():.1%}")
+
+    for name, features in [
+        ("One average", one_average),
+        ("Four averages", four_averages),
+    ]:
+        for c in [0.01, 0.1, 1.0]:
+            pipeline = make_pipeline(
+                StandardScaler(),
+                LogisticRegression(C=c, max_iter=2000),
+            )
+            scores = cross_val_score(
+                pipeline, features, y_train, cv=folds, scoring="accuracy"
+            )
+            print(f"{name}, C={c}: {scores.mean():.1%} mean 5-fold accuracy")
+            
 if __name__ == "__main__":
     main()
