@@ -193,6 +193,13 @@ def main():
         signs = json.load(file)
 
     train_videos, y_train = load_split(signs, videos_dir, "train")
+
+    extra_videos, extra_labels = load_split(signs, videos_dir, "val")
+    train_videos.extend(extra_videos)
+    y_train = np.concatenate([y_train, extra_labels])
+    print(f"Added {len(extra_videos)} extra clips. Total: {len(y_train)}")
+
+    counts = np.bincount(y_train, minlength=len(WORDS))
     counts = np.bincount(y_train, minlength=len(WORDS))
 
     for word, count in zip(WORDS, counts):
@@ -323,6 +330,31 @@ def main():
                 pipeline, features, y_train, cv=folds, scoring="accuracy"
             )
             print(f"{name}, C={c}: {scores.mean():.1%} mean 5-fold accuracy")
+
+        # Train the chosen logistic regression pipeline on all training clips.
+    logistic_model = make_pipeline(
+        StandardScaler(),
+        LogisticRegression(C=0.1, max_iter=2000),
+    )
+    logistic_model.fit(one_average, y_train)
+
+    # Use the same frame averaging for the test clips.
+    logistic_predictions = logistic_model.predict(X_test.mean(axis=1))
+    logistic_correct = np.count_nonzero(logistic_predictions == y_test)
+
+    print(
+        f"\nLogistic regression test accuracy: "
+        f"{logistic_correct}/{len(y_test)} "
+        f"({logistic_correct / len(y_test):.1%})"
+    )
+
+    logistic_matrix = confusion_matrix(
+        y_test, logistic_predictions, labels=range(len(WORDS))
+    )
+    print("\nLogistic regression confusion matrix (rows = actual, columns = predicted):")
+    print(f"{'Actual':>10}" + "".join(f"{word:>10}" for word in WORDS))
+    for word, row in zip(WORDS, logistic_matrix):
+        print(f"{word:>10}" + "".join(f"{count:>10}" for count in row))
 
 
 # Run main() when you type python main.py in the VS Code terminal.
