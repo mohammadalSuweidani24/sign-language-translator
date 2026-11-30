@@ -355,6 +355,9 @@ def main():
     print(f"{'Actual':>10}" + "".join(f"{word:>10}" for word in WORDS))
     for word, row in zip(WORDS, logistic_matrix):
         print(f"{word:>10}" + "".join(f"{count:>10}" for count in row))
+    model_path = Path(__file__).resolve().parent / "sign_model.joblib"
+    joblib.dump(logistic_model, model_path)
+    print(f"Saved model to {model_path}")
 
 
 # Run main() when you type python main.py in the VS Code terminal.
