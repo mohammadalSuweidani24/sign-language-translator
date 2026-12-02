@@ -1,112 +1,111 @@
-"""Use the webcam to guess one of the 10 ASL signs the model knows."""
+"""Show live hand landmarks and predict one sign after Space."""
 
-# Path helps us find files. monotonic is a clock we use to measure two seconds.
 from pathlib import Path
 from time import monotonic
 
-import cv2       # Opens the camera, edits images, and shows the preview.
-import joblib    # Loads the model we already trained and saved.
-import numpy as np  # Helps us select frames and put them into one array.
+import cv2
+import joblib
+import mediapipe as mp
+import numpy as np
 
-# Reuse the settings and functions from main.py so webcam clips are
-# prepared the same way as the videos we used to train the model.
-from main import IMAGE_SIZE, NUM_FRAMES, WORDS
-from main import build_feature_extractor, extract_features
+from main import IMAGE_SIZE, NUM_FRAMES, WORDS, build_feature_extractor, extract_features
+from train_ensemble import blend, hand_features_from_frames, probabilities
+
+ROOT = Path(__file__).resolve().parent
+WINDOW = "ASL Webcam"
+RECORD_SECONDS = 2
+
+
+def predict_clip(frames, tracker, extractor, bundle):
+    indices = np.linspace(0, len(frames) - 1, NUM_FRAMES, dtype=int)
+    rgb_frames = [
+        cv2.cvtColor(
+            cv2.resize(frames[i], (IMAGE_SIZE, IMAGE_SIZE)), cv2.COLOR_BGR2RGB
+        )
+        for i in indices
+    ]
+    video_features = extract_features([np.stack(rgb_frames)], extractor).mean(axis=1)
+    video_scores = probabilities(bundle["video_model"], video_features)
+    hand_features, found = hand_features_from_frames(frames, tracker)
+    if not found:
+        return bundle["words"][int(video_scores[0].argmax())], "video only"
+
+    hand_scores = probabilities(bundle["hand_model"], hand_features[None, :])
+    scores = blend(video_scores, hand_scores, np.array([found]), bundle["hand_weight"])
+    return bundle["words"][int(scores[0].argmax())], "ensemble"
 
 
 def main():
-    # Look for the saved model in the same folder as this webcam.py file.
-    # That way, the script can find it even if you run it from another folder.
-    model_path = Path(__file__).resolve().parent / "sign_model.joblib"
+    model_path = ROOT / "sign_ensemble.joblib"
+    tracker_path = ROOT / "hand_landmarker.task"
     if not model_path.is_file():
-        print("Run python main.py first to save sign_model.joblib.")
-        return  # Stop here because we need the saved model to make a guess.
+        raise SystemExit("Run python train_ensemble.py to create sign_ensemble.joblib.")
+    if not tracker_path.is_file():
+        raise SystemExit("Put hand_landmarker.task next to webcam.py.")
 
-    # We use two pieces. The feature extractor turns pictures into numbers.
-    # The saved logistic regression model uses those numbers to guess a sign.
-    model = joblib.load(model_path)
+    bundle = joblib.load(model_path)
+    if list(bundle["words"]) != list(WORDS):
+        raise SystemExit("The saved sign list has changed. Rerun train_ensemble.py.")
+
     extractor = build_feature_extractor()
+    vision = mp.tasks.vision
+    options = vision.HandLandmarkerOptions(
+        base_options=mp.tasks.BaseOptions(model_asset_path=str(tracker_path)),
+        running_mode=vision.RunningMode.IMAGE,
+        num_hands=2,
+    )
 
-    # Camera 0 is usually the computer's default webcam.
     camera = cv2.VideoCapture(0)
-    frames = []  # A frame is one picture from the video.
-    recording_until = None  # None means we are waiting for Space.
+    frames = []
+    deadline = None
     message = "SPACE to record | Q to quit"
 
-    # The finally block at the bottom frees the camera when we finish,
-    # even if something goes wrong while the program is running.
     try:
         if not camera.isOpened():
-            print("Could not open the webcam. Check camera permissions.")
-            return
+            raise SystemExit("Could not open the webcam. Close other camera apps and try again.")
 
-        # Keep reading and showing one camera frame at a time.
-        while True:
-            ok, frame = camera.read()
-            if not ok:
-                print("Could not read a frame from the webcam.")
-                break
+        with vision.HandLandmarker.create_from_options(options) as tracker:
+            while True:
+                ok, frame = camera.read()
+                if not ok:
+                    print("Could not read a frame from the webcam.")
+                    break
 
-            # The live preview runs the whole time. We only collect frames
-            # for the model during the two seconds after you press Space.
-            if recording_until is not None:
-                # Resize each picture to the size used during training.
-                small = cv2.resize(frame, (IMAGE_SIZE, IMAGE_SIZE))
+                if deadline is not None:
+                    # Keep the original frame. Draw dots only on the preview.
+                    frames.append(frame.copy())
+                    if monotonic() >= deadline:
+                        word, source = predict_clip(frames, tracker, extractor, bundle)
+                        message = f"Guess: {word} ({source}) | SPACE to retry"
+                        frames.clear()
+                        deadline = None
 
-                # OpenCV gives us colors in blue-green-red order.
-                # Our feature extractor expects red-green-blue order.
-                frames.append(cv2.cvtColor(small, cv2.COLOR_BGR2RGB))
+                rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+                result = tracker.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=rgb))
+                preview = frame.copy()
+                height, width = preview.shape[:2]
+                for hand in result.hand_landmarks:
+                    for point in hand:
+                        center = (int(point.x * width), int(point.y * height))
+                        cv2.circle(preview, center, 4, (0, 255, 0), -1)
 
-                # Once two seconds have passed, turn the recording into
-                # a clip the model can use.
-                if monotonic() >= recording_until:
-                    # Find 16 evenly spaced positions from the first frame
-                    # to the last so we sample the whole recording.
-                    indices = np.linspace(0, len(frames) - 1, NUM_FRAMES, dtype=int)
-                    clip = np.stack([frames[i] for i in indices])
-
-                    # Extract features for each frame, then average them
-                    # into one summary for the whole clip. [clip] means
-                    # we are giving the extractor a list with one video.
-                    features = extract_features([clip], extractor).mean(axis=1)
-
-                    # The model gives us a number, such as 3. WORDS[3]
-                    # gives us the sign name for that number, which is "go".
-                    sign_id = int(model.predict(features)[0])
-                    message = f"Guess: {WORDS[sign_id]} | SPACE to try again"
-
-                    # Go back to waiting for Space after making a guess.
-                    recording_until = None
-
-            # Flip the preview left to right so it looks like a mirror.
-            # The model already received its frames before this flip.
-            preview = cv2.flip(frame, 1)
-
-            # Draw the current message in green near the top of the preview.
-            cv2.putText(
-                preview, message, (15, 35),
-                cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 255, 0), 2,
-            )
-            cv2.imshow("ASL Webcam", preview)
-
-            # Give OpenCV time to refresh the window and read a key press.
-            # Click the camera window so it can receive your keys.
-            key = cv2.waitKey(1) & 0xFF
-            if key == ord("q"):
-                break  # Leave the loop and close the camera.
-
-            # Space starts a new recording when the camera is ready.
-            if key == ord(" ") and recording_until is None:
-                frames.clear()  # Remove pictures from the previous attempt.
-                message = "Recording... sign now"
-                recording_until = monotonic() + 2  # Stop two seconds from now.
-
+                preview = cv2.flip(preview, 1)
+                cv2.putText(
+                    preview, message, (10, 26), cv2.FONT_HERSHEY_SIMPLEX,
+                    0.55, (0, 255, 0), 2,
+                )
+                cv2.imshow(WINDOW, preview)
+                key = cv2.waitKey(1) & 0xFF
+                if key in (ord("q"), ord("Q"), 27):
+                    break
+                if key == ord(" ") and deadline is None:
+                    frames.clear()
+                    deadline = monotonic() + RECORD_SECONDS
+                    message = "Recording... sign now"
     finally:
-        # Free the camera so another app can use it, then close the window.
         camera.release()
         cv2.destroyAllWindows()
 
 
-# Start the webcam when someone runs `python webcam.py`.
 if __name__ == "__main__":
     main()
