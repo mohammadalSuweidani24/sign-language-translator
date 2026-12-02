@@ -38,3 +38,26 @@ accuracy, and confusion matrix.
 
 The pretrained model did better in validation. The test set was small, so
 these results are preliminary.
+
+## Learn a sign before trying the webcam
+
+The WLASL dataset includes labeled videos you can watch and practice with. From the project folder, open the VS Code PowerShell terminal and paste this block:
+
+```powershell
+$word = 'go'
+$signs = Get-Content .\data\WLASL_v0.3.json -Raw | ConvertFrom-Json
+$examples = ($signs | Where-Object { $_.gloss -eq $word }).instances
+$video = $examples | ForEach-Object { ".\data\videos\$($_.video_id).mp4" } |
+    Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+    Select-Object -First 1
+
+if ($video) {
+    Invoke-Item -LiteralPath $video
+} else {
+    Write-Host "No local video found for '$word'. Check the spelling and run the dataset setup if needed."
+}
+```
+
+Change `$word = 'go'` to try another supported sign: `before`, `cool`, `drink`, `go`, `thin`, `bowling`, `computer`, `corn`, `help`, or `tall`.
+
+Watch how the signer shapes and moves their hands. Then click the webcam window, press **Space** once, and perform the sign when you see **“Recording... sign now.”** Keep your hands and upper body in view and look for the **Guess** on screen.
