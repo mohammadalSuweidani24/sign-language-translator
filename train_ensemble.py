@@ -7,6 +7,7 @@ import cv2
 import joblib
 import mediapipe as mp
 import numpy as np
+import matplotlib.pyplot as plt
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold
 from sklearn.pipeline import make_pipeline
@@ -19,6 +20,46 @@ ROOT = Path(__file__).resolve().parent
 # Each value is the share of the prediction that comes from the hand model.
 HAND_WEIGHTS = (0.25, 0.5, 0.75)
 
+def plot_confusion(named_scores, y_true, path):
+    fig, axes = plt.subplots(1, len(named_scores), figsize=(6 * len(named_scores), 5))
+    for ax, (name, scores) in zip(axes, named_scores):
+        matrix = confusion_matrix(y_true, scores.argmax(axis=1), labels=range(len(WORDS)))
+        ax.imshow(matrix, cmap="Blues")
+        ax.set_xticks(range(len(WORDS)), WORDS, rotation=45, ha="right")
+        ax.set_yticks(range(len(WORDS)), WORDS)
+        ax.set_xlabel("Predicted word")
+        ax.set_ylabel("Actual word")
+        ax.set_title(name)
+        for r in range(len(WORDS)):
+            for c in range(len(WORDS)):
+                ax.text(c, r, matrix[r, c], ha="center", va="center", fontsize=8)
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
+
+def plot_average_probabilities(y_true, named_scores, path):
+    fig, axes = plt.subplots(
+        1, len(named_scores), figsize=(6 * len(named_scores), 5),
+        sharey=True, constrained_layout=True,
+    )
+    axes = np.atleast_1d(axes)
+    for ax, (name, scores) in zip(axes, named_scores):
+        avg = np.array([
+            scores[y_true == i].mean(axis=0) if np.any(y_true == i) else np.zeros(len(WORDS))
+            for i in range(len(WORDS))
+        ])
+        image = ax.imshow(avg, vmin=0, vmax=1, cmap="Blues")
+        ax.set_xticks(range(len(WORDS)), WORDS, rotation=45, ha="right")
+        ax.set_xlabel("Predicted word")
+        ax.set_title(name)
+        if ax is axes[0]:  # rows are the same in every chart, so label them once
+            ax.set_yticks(range(len(WORDS)), WORDS)
+            ax.set_ylabel("Actual word")
+        for r in range(len(WORDS)):
+            for c in range(len(WORDS)):
+                ax.text(c, r, f"{avg[r, c]:.2f}", ha="center", va="center", fontsize=7)
+    fig.colorbar(image, ax=axes, shrink=0.8)
+    fig.savefig(path, dpi=150, bbox_inches="tight")
+    plt.close(fig)
 
 def hand_features(path, tracker):
     """Read original-size frames so the tracker can see small hand details."""
@@ -101,6 +142,15 @@ def blend(video, hands, detected, weight):
     combined[~detected] = video[~detected]
     return combined
 
+def print_confusion(name, scores, y_true):
+    """Print a confusion matrix (rows = actual, columns = predicted)."""
+    predictions = scores.argmax(axis=1)
+    matrix = confusion_matrix(y_true, predictions, labels=range(len(WORDS)))
+    print(f"\n{name} confusion matrix (rows = actual, columns = predicted):")
+    print(f"{'Actual':>10}" + "".join(f"{word:>10}" for word in WORDS))
+    for word, row in zip(WORDS, matrix):
+        print(f"{word:>10}" + "".join(f"{count:>10}" for count in row))
+
 
 def main():
     labels_path = ROOT / "data" / "WLASL_v0.3.json"
@@ -172,7 +222,10 @@ def main():
         for name, scores in (("Video only", video_prob), ("Hands only", hand_prob), ("Best blend", combined)):
             correct = np.count_nonzero(scores.argmax(axis=1) == y_test)
             print(f"{name} test: {correct}/{len(y_test)} ({correct / len(y_test):.1%})")
-
+            print_confusion(name, scores, y_test)
+        plot_average_probabilities(y_test,[("Video only", video_prob), ("Hands only", hand_prob), ("Best blend", combined)],ROOT / "average_probabilities.png",)
+        plot_confusion([("Video only", video_prob), ("Hands only", hand_prob), ("Best blend", combined)],y_test,ROOT / "confusion_matrices.png",)
+        
 
 if __name__ == "__main__":
     main()

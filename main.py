@@ -177,6 +177,7 @@ def build_model(num_features):
     return model
 
 
+
 def main():
     """Load the data, run cross-validation, and print evaluation results."""
     # Build paths relative to main.py so everyone can use the same code
@@ -359,6 +360,8 @@ def main():
     model_path = Path(__file__).resolve().parent / "sign_model.joblib"
     joblib.dump(logistic_model, model_path)
     print(f"Saved model to {model_path}")
+
+    
 
 
 # Run main() when you type python main.py in the VS Code terminal.
